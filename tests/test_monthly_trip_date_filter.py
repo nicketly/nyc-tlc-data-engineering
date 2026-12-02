@@ -67,7 +67,7 @@ class MonthlyTripDateFilterTests(unittest.TestCase):
         self.assert_filter_result(
             "yellow_tripdata_2024-02.parquet",
             trips,
-            [True, True, True],
+            [True, True, False],
         )
 
 

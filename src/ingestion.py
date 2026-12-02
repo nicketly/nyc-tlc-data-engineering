@@ -258,7 +258,7 @@ def filter_monthly_trip_dates(df, file_path):
     dropoff_date = dropoff.dt.normalize()
 
     target_start = pd.Timestamp(month_start)
-    target_end_exclusive = pd.Timestamp(month_end) + pd.Timedelta(days=1)
+    target_end_exclusive = pd.Timestamp(next_month_first_day)
     previous_day = pd.Timestamp(previous_month_last_day)
     first_day = pd.Timestamp(month_start)
     last_day = pd.Timestamp(month_end)

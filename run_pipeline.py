@@ -22,7 +22,7 @@ PROJECT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_DIR / "src"))
 
 import ingestion  # noqa: E402
-import run_pipeline as warehouse_pipeline  # noqa: E402
+import warehouse_pipeline as wp  # noqa: E402
 
 
 def validate_environment() -> None:
@@ -90,7 +90,7 @@ def wait_for_database(timeout_seconds: int = 120) -> None:
 def prepare_raw_database() -> None:
     """Create required schemas, raw tables, ingestion log, and reference tables."""
     logging.info("Preparing raw database objects")
-    with warehouse_pipeline.get_connection() as conn:
+    with wp.get_connection() as conn:
         for filename in (
             "01_create_schemas.sql",
             "02_create_raw_yellow_tripdata.sql",
@@ -98,7 +98,7 @@ def prepare_raw_database() -> None:
             "04_create_index_ingestion_log.sql",
             "05_create_raw_reference_tables.sql",
         ):
-            warehouse_pipeline.run_sql_file(conn, filename)
+            wp.run_sql_file(conn, filename)
 
 
 def main() -> int:
@@ -118,7 +118,7 @@ def main() -> int:
         ingestion.main()
 
         logging.info("Starting warehouse transformations and validation")
-        result = warehouse_pipeline.main()
+        result = wp.main()
         if result != 0:
             raise RuntimeError("Warehouse pipeline returned a failure exit code")
 

@@ -11,11 +11,13 @@ import psycopg
 import pyarrow.parquet as pq
 from dotenv import load_dotenv
 
-
+# Directory structure:
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_DIR / "data"
 RECORDS_DIR = DATA_DIR / "records"
 REFERENCE_DIR = DATA_DIR / "reference"
+
+# Required reference files for code mappings and taxi zone lookup:
 MAPPINGS_PATH = REFERENCE_DIR / "code_mappings.json"
 ZONE_LOOKUP_PATH = REFERENCE_DIR / "taxi_zone_lookup.csv"
 

@@ -1,7 +1,9 @@
+import calendar
 import csv
 import json
 import os
-from datetime import datetime, timezone
+import re
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -209,6 +211,87 @@ def normalize_batch(df, loaded_at, source_file):
     return df.astype(object).where(pd.notna(df), None)
 
 
+def get_month_date_bounds(file_path):
+    """Return the target month and its adjacent calendar-day boundaries."""
+    pattern = r"yellow_tripdata_(\d{4})-(\d{2})\.parquet"
+    match = re.fullmatch(pattern, file_path.name)
+    if not match:
+        raise ValueError(
+            f"Monthly file name must match yellow_tripdata_YYYY-MM.parquet: "
+            f"{file_path.name}"
+        )
+
+    year, month = map(int, match.groups())
+    if not 1 <= month <= 12:
+        raise ValueError(f"Invalid month in file name: {file_path.name}")
+
+    month_start = date(year, month, 1)
+    month_end = date(year, month, calendar.monthrange(year, month)[1])
+    previous_month_last_day = month_start - timedelta(days=1)
+    next_month_first_day = month_end + timedelta(days=1)
+
+    return (
+        month_start,
+        month_end,
+        previous_month_last_day,
+        next_month_first_day,
+    )
+
+
+def filter_monthly_trip_dates(df, file_path):
+    """
+    Keep trips inside the file month, plus the two permitted adjacent-day
+    boundary cases:
+      - previous month's last day -> target month's first day
+      - target month's last day -> next month's first day
+    """
+    (
+        month_start,
+        month_end,
+        previous_month_last_day,
+        next_month_first_day,
+    ) = get_month_date_bounds(file_path)
+
+    pickup = pd.to_datetime(df["tpep_pickup_datetime"], errors="coerce")
+    dropoff = pd.to_datetime(df["tpep_dropoff_datetime"], errors="coerce")
+    pickup_date = pickup.dt.normalize()
+    dropoff_date = dropoff.dt.normalize()
+
+    target_start = pd.Timestamp(month_start)
+    target_end_exclusive = pd.Timestamp(next_month_first_day)
+    previous_day = pd.Timestamp(previous_month_last_day)
+    first_day = pd.Timestamp(month_start)
+    last_day = pd.Timestamp(month_end)
+    next_day = pd.Timestamp(next_month_first_day)
+
+    both_in_target_month = (
+        pickup.ge(target_start)
+        & pickup.lt(target_end_exclusive)
+        & dropoff.ge(target_start)
+        & dropoff.lt(target_end_exclusive)
+    )
+
+    previous_month_boundary = (
+        pickup_date.eq(previous_day)
+        & dropoff_date.eq(first_day)
+    )
+
+    next_month_boundary = (
+        pickup_date.eq(last_day)
+        & dropoff_date.eq(next_day)
+    )
+
+    allowed = (
+        both_in_target_month
+        | previous_month_boundary
+        | next_month_boundary
+    )
+
+    accepted = df.loc[allowed].copy()
+    rejected_count = len(df) - len(accepted)
+    return accepted, rejected_count
+
+
 def load_parquet(conn, file_path, loaded_at, batch_size=100_000):
     parquet_file = pq.ParquetFile(file_path)
     available_columns = set(parquet_file.schema_arrow.names)
@@ -220,6 +303,7 @@ def load_parquet(conn, file_path, loaded_at, batch_size=100_000):
         )
 
     row_count = 0
+    filtered_count = 0
     # Called inside a connection transaction: any batch failure rolls back
     # the complete monthly file rather than leaving partial trip rows.
     with conn.cursor() as cur:
@@ -227,13 +311,21 @@ def load_parquet(conn, file_path, loaded_at, batch_size=100_000):
             batch_size=batch_size,
             columns=[c for c in SOURCE_COLUMNS if c in available_columns],
         ):
-            df = normalize_batch(batch.to_pandas(), loaded_at, file_path.name)
+            df, rejected_count = filter_monthly_trip_dates(
+                batch.to_pandas(), file_path
+            )
+            filtered_count += rejected_count
+
+            if df.empty:
+                continue
+
+            df = normalize_batch(df, loaded_at, file_path.name)
             with cur.copy(COPY_SQL) as copy:
                 for row in df.itertuples(index=False, name=None):
                     copy.write_row(row)
             row_count += len(df)
 
-    return row_count
+    return row_count, filtered_count
 
 
 def log_success(conn, source_file, loaded_at, row_count):
@@ -288,10 +380,16 @@ def main():
                     print(f"File already loaded: {source_file}")
                     continue
 
-                row_count = load_parquet(conn, file_path, loaded_at)
+                row_count, filtered_count = load_parquet(
+                    conn, file_path, loaded_at
+                )
                 log_success(conn, source_file, loaded_at, row_count)
 
-            print(f"Successfully loaded {row_count:,} rows from {source_file}")
+            print(
+                f"Successfully loaded {row_count:,} rows from {source_file}; "
+                f"filtered out {filtered_count:,} rows outside the allowed "
+                f"monthly date rules"
+            )
 
         except Exception as exc:
             try:

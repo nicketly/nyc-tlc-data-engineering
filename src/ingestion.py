@@ -213,7 +213,8 @@ def normalize_batch(df, loaded_at, source_file):
 
 def get_month_date_bounds(file_path):
     """Return the target month and its adjacent calendar-day boundaries."""
-    match = re.fullmatch(r"yellow_tripdata_(\d{4})-(\d{2})\.parquet", file_path.name)
+    pattern = r"yellow_tripdata_(\d{4})-(\d{2})\.parquet"
+    match = re.fullmatch(pattern, file_path.name)
     if not match:
         raise ValueError(
             f"Monthly file name must match yellow_tripdata_YYYY-MM.parquet: "
